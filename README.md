@@ -1,4 +1,4 @@
-#FastAPI Todo App
+# FastAPI Todo App
 
 A simple task management REST API built using FastAPI, SQLAlchemy, and MySQL. This application allows users to register, log in, and manage their personal tasks securely using JWT-based authentication.
 
