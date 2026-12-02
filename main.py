@@ -1,18 +1,19 @@
 from fastapi import FastAPI, Depends, HTTPException
 from fastapi.security import OAuth2PasswordRequestForm,  OAuth2PasswordBearer
 from sqlalchemy.orm import Session
-import secrets
+import os
+from dotenv import load_dotenv
 import jwt
 from jwt.exceptions import InvalidTokenError
 from datetime import datetime, timezone, timedelta
 
 
-from schemas import UserSchema,TaskSchema, UserResponse
+from schemas import UserSchema,TaskSchema, UserResponse, TaskResponse
 from models import User, Task
 from database import get_db
 from security import hash_pwd, verify_pwd
 
-app=FastAPI()
+app=FastAPI(title="ToDoList")
 
 def authenticate_user(username:str,password:str,db:Session)->bool:
     user=db.query(User).filter_by(username=username).first()
@@ -22,8 +23,9 @@ def authenticate_user(username:str,password:str,db:Session)->bool:
         return False
     return True
 
+load_dotenv()
 
-SECRET_KEY=secrets.token_hex(32)
+SECRET_KEY=os.getenv("SECRET_KEY")
 ALGORITHM="HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES=30
 
@@ -35,15 +37,17 @@ def create_token(username:str):
     return token
 
 
-@app.post("/register")
-def register(user:UserSchema,db=Depends(get_db)):
-    user=User(username=user.username, email=user.email, hashed_password=hash_pwd(user.password))
+@app.post("/register", response_model=UserResponse)
+def register(registeruser:UserSchema,db=Depends(get_db)):
+    user=User(username=registeruser.username, email=registeruser.email, hashed_password=hash_pwd(registeruser.password))
     user_exsist=db.query(User).filter_by(username=user.username).first()
-    if user_exsist:
-        raise HTTPException(status_code=400, detail="Username already exsist")
+    email_exsist=db.query(User).filter_by(email=user.email).first()
+    if user_exsist or email_exsist :
+        raise HTTPException(status_code=400, detail="User already exsist")
     db.add(user)
     db.commit()
-    return {"username":user.username, "email":user.email}
+    db.refresh(user)
+    return user
     
 @app.post("/login")
 def login(form:OAuth2PasswordRequestForm=Depends(),db:Session=Depends(get_db)):
@@ -66,7 +70,7 @@ def current_user(token:str=Depends(oauth_scheme)):
         raise credentialerror 
     return username
 
-@app.post("/todos")
+@app.post("/todos",response_model=TaskResponse)
 def add_task(task:TaskSchema,db:Session=Depends(get_db),username:str=Depends(current_user)):
     user=db.query(User).filter_by(username=username).first()
     if user is None:
@@ -74,10 +78,11 @@ def add_task(task:TaskSchema,db:Session=Depends(get_db),username:str=Depends(cur
     task=Task(title=task.title,description=task.description, user_id=user.id)
     db.add(task)
     db.commit()
-    return {"title":task.title,"description":task.description}
+    db.refresh(task)
+    return task
 
 
-@app.put("/todos/{task_id}")
+@app.put("/todos/update/{task_id}",response_model=TaskResponse)
 def update_task(task_id:int,updatetask:TaskSchema,db:Session=Depends(get_db),username:str=Depends(current_user)):
     user=db.query(User).filter_by(username=username).first()
     if user is None:
@@ -89,7 +94,36 @@ def update_task(task_id:int,updatetask:TaskSchema,db:Session=Depends(get_db),use
         raise HTTPException(status_code=403, detail="Access forbidden")
     task.title=updatetask.title
     task.description=updatetask.description
-    db.add(task)
     db.commit()
-    return {"title":task.title,"description":task.description}
+    return task
+@app.get("/todos/read",response_model=list[TaskResponse])
+def read_task(db:Session=Depends(get_db), username:str=Depends(current_user)):
+    user=db.query(User).filter_by(username=username).first()
+    if user is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    tasks=db.query(Task).filter_by(user_id=user.id).all()
+    return tasks
 
+@app.get("/todos/read/{task_id}",response_model=TaskResponse)
+def read_task_by_id(task_id:int,db:Session=Depends(get_db),username:str=Depends(current_user)):
+    user=db.query(User).filter_by(username=username).first()
+    if user is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    task=db.query(Task).filter_by(id=task_id,user_id=user.id).first()
+    if task is None:
+        raise HTTPException(status_code=404, detail="Task not found")
+    return task
+
+@app.delete("/todos/delete/{task_id}")
+def delete_task(task_id:int,db:Session=Depends(get_db), username:str=Depends(current_user)):
+    user=db.query(User).filter_by(username=username).first()
+    if user is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    task=db.query(Task).filter_by(id=task_id,user_id=user.id).first()
+    if task is None:
+        raise  HTTPException(status_code=404, detail="Task not found")
+    db.delete(task)
+    db.commit()
+    return {"message": "Task deleted successfully"}  
+
+ 
